@@ -174,6 +174,89 @@ function parseContinue(text) {
 const continueDev = source('continue', 'Continue', () =>
   cached(path.join(HOME, '.continue', 'dev_data', '0.2.0', 'tokensGenerated.jsonl'), parseContinue) || []);
 
+const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p && p.text) || '').join(' ') : '');
+
+// Collect files under dir whose name matches re (no recursive readdir: VS Code 1.80 ships Node 16).
+function walk(dir, re, out = []) {
+  for (const n of readDir(dir)) {
+    const f = path.join(dir, n);
+    if (re.test(n)) out.push(f);
+    else if (!n.includes('.')) walk(f, re, out);
+  }
+  return out;
+}
+
+// ---------- Gemini CLI (beta): ~/.gemini/tmp/<projectHash>/chats/session-*.json ----------
+
+function parseGemini(obj) {
+  const t = zero();
+  const models = [];
+  let title = '';
+  for (const m of Array.isArray(obj.messages) ? obj.messages : []) {
+    if (!title && m.type === 'user') title = textOf(m.content).slice(0, 60);
+    const k = m.tokens;
+    if (!k) continue;
+    t.input += (k.input || 0) - (k.cached || 0); // input already includes cached tokens
+    t.cacheRead += k.cached || 0;
+    t.output += (k.output || 0) + (k.thoughts || 0);
+    addModel(models, m.model);
+  }
+  return { title, models, totals: finish(t), project: obj.projectHash || '' };
+}
+
+const geminiCli = source('gemini-cli', 'Gemini CLI (beta)', () => {
+  const root = path.join(HOME, '.gemini', 'tmp');
+  const out = [];
+  for (const p of readDir(root)) {
+    const dir = path.join(root, p, 'chats');
+    for (const n of readDir(dir)) {
+      if (!/^session-.*\.json$/.test(n)) continue;
+      const file = path.join(dir, n);
+      const r = cached(file, (text) => parseGemini(JSON.parse(text)));
+      if (!r || !r.totals.total) continue;
+      out.push({ id: n.slice(0, -5), title: r.title, project: r.project, mtime: mtimeOf(file), models: r.models, totals: r.totals });
+    }
+  }
+  return newestFirst(out);
+});
+
+// ---------- Codex (beta): $CODEX_HOME or ~/.codex, sessions/YYYY/MM/DD/rollout-*.jsonl ----------
+
+function parseCodex(text) {
+  let usage = null, project = '', title = '';
+  const models = [];
+  for (const line of text.split('\n')) {
+    let j;
+    try { j = JSON.parse(line); } catch { continue; }
+    const p = j.payload || {};
+    if (j.type === 'session_meta' && !project) project = p.cwd || '';
+    else if (j.type === 'turn_context') addModel(models, p.model);
+    else if (j.type === 'event_msg' && p.type === 'user_message' && !title) title = textOf(p.message).slice(0, 60);
+    else if (j.type === 'event_msg' && p.type === 'token_count' && p.info) usage = p.info.total_token_usage || usage;
+  }
+  const t = zero();
+  if (usage) {
+    t.cacheRead = usage.cached_input_tokens || 0;
+    t.input = (usage.input_tokens || 0) - t.cacheRead; // input already includes cached tokens
+    t.output = usage.output_tokens || 0; // already includes reasoning tokens
+  }
+  return { title, models, project, totals: finish(t) };
+}
+
+const codex = source('codex', 'Codex (beta)', () => {
+  const root = path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions');
+  const out = [];
+  for (const file of walk(root, /^rollout-.*\.jsonl$/)) {
+    const r = cached(file, parseCodex);
+    if (!r || !r.totals.total) continue;
+    out.push({ id: path.basename(file, '.jsonl'), title: r.title, project: r.project, mtime: mtimeOf(file), models: r.models, totals: r.totals });
+  }
+  return newestFirst(out);
+});
+
 const all = [claudeCode];
 
-module.exports = { encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot, parseContinue, continueDev, all };
+module.exports = {
+  encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot,
+  parseContinue, continueDev, parseGemini, geminiCli, parseCodex, codex, all,
+};

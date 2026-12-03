@@ -64,4 +64,40 @@ const s = require('./sources');
   assert.strictEqual(days[1].mtime, new Date(2025, 8, 9, 23, 30).getTime()); // latest event that day
 }
 
+// --- Gemini CLI (beta): input already includes cached tokens ---
+{
+  const g = s.parseGemini({
+    projectHash: 'abc',
+    messages: [
+      { type: 'user', content: 'hello' },
+      { type: 'gemini', model: 'gemini-2.5-pro', tokens: { input: 100, output: 20, cached: 50, thoughts: 5, total: 125 } },
+      { type: 'info', content: 'no tokens here' },
+    ],
+  });
+  assert.deepStrictEqual(g.totals, { input: 50, output: 25, cacheRead: 50, cacheWrite: 0, total: 125 });
+  assert.strictEqual(g.title, 'hello');
+  assert.deepStrictEqual(g.models, ['gemini-2.5-pro']);
+  // Newer versions store content as parts.
+  assert.strictEqual(s.parseGemini({ messages: [{ type: 'user', content: [{ text: 'parts text' }] }] }).title, 'parts text');
+}
+
+// --- Codex (beta): last cumulative token_count wins; input already includes cached ---
+{
+  const tc = (input, cached, output) => ({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: output } } } });
+  const text = [
+    { type: 'session_meta', payload: { id: 'x', cwd: 'C:\\Work\\App' } },
+    { type: 'turn_context', payload: { model: 'gpt-5-codex' } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'add a test' } },
+    tc(500, 100, 50),
+    { type: 'event_msg', payload: { type: 'token_count', info: null } }, // rate-limit-only update
+    tc(1000, 400, 300),
+  ].map((l) => JSON.stringify(l)).join('\n');
+
+  const c = s.parseCodex(text);
+  assert.deepStrictEqual(c.totals, { input: 600, output: 300, cacheRead: 400, cacheWrite: 0, total: 1300 });
+  assert.deepStrictEqual(c.models, ['gpt-5-codex']);
+  assert.strictEqual(c.project, 'C:\\Work\\App');
+  assert.strictEqual(c.title, 'add a test');
+}
+
 console.log('ok');
