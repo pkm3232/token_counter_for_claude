@@ -44,7 +44,7 @@ Marketplace page: https://marketplace.visualstudio.com/items?itemName=PappuKumar
    - in VS Code: open the Extensions view (`Ctrl+Shift+X`), click the `…` menu at the top, choose **Install from VSIX…** and pick the file, or
    - from a terminal:
      ```
-     code --install-extension token-meter-for-claude-code-0.1.0.vsix
+     code --install-extension token-meter-for-claude-code-1.0.0.vsix
      ```
 3. Reload any open VS Code windows (`Ctrl+Shift+P` → **Developer: Reload Window**).
 
@@ -57,7 +57,7 @@ git clone https://github.com/pkm3232/token_counter_for_claude.git
 cd token_counter_for_claude
 npm test
 npx @vscode/vsce package
-code --install-extension token-meter-for-claude-code-0.1.0.vsix
+code --install-extension token-meter-for-claude-code-1.0.0.vsix
 ```
 
 Then reload your VS Code windows.
