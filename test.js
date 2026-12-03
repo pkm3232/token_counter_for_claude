@@ -111,4 +111,36 @@ const s = require('./sources');
   assert.strictEqual(s.pickAuto([{ id: 'c', sessions: [] }]), null);
 }
 
+// --- Final review: Important 1 (polling cost) ---
+{
+  const fs = require('fs'), os = require('os'), path = require('path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-copilot-'));
+  const mk = (hash, file, usage, when) => {
+    fs.mkdirSync(path.join(root, hash, 'chatSessions'), { recursive: true });
+    fs.writeFileSync(path.join(root, hash, 'workspace.json'), JSON.stringify({ folder: require('url').pathToFileURL(path.join(root, 'proj-' + hash)).href }));
+    const f = path.join(root, hash, 'chatSessions', file);
+    fs.writeFileSync(f, JSON.stringify({ requests: [{ result: { usage } }] }));
+    fs.utimesSync(f, when, when);
+  };
+  mk('h1', 'a.json', { promptTokens: 1, completionTokens: 1 }, new Date(2026, 0, 1));
+  mk('h2', 'b.json', { promptTokens: 2, completionTokens: 2 }, new Date(2026, 0, 2));
+  const src = s.copilot(root);
+
+  // latest() answers "when was this tool last used" from file times alone, without parsing.
+  assert.strictEqual(src.latest(), new Date(2026, 0, 2).getTime());
+
+  // workspace.json is read once per workspace, not on every poll.
+  assert.strictEqual(path.basename(src.list()[1].project), 'proj-h1');
+  fs.unlinkSync(path.join(root, 'h1', 'workspace.json'));
+  assert.strictEqual(path.basename(src.list()[1].project), 'proj-h1');
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
+// --- Final review: Important 2 (a pin made in auto mode must stick) ---
+{
+  assert.strictEqual(s.resolveSource({ setting: 'auto', pinnedSource: 'claude-code', autoId: 'copilot' }), 'claude-code');
+  assert.strictEqual(s.resolveSource({ setting: 'auto', pinnedSource: undefined, autoId: 'copilot' }), 'copilot');
+  assert.strictEqual(s.resolveSource({ setting: 'continue', pinnedSource: 'claude-code', autoId: 'copilot' }), 'continue');
+}
+
 console.log('ok');

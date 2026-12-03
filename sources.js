@@ -16,24 +16,38 @@ const addModel = (models, m) => { if (m && !models.includes(m)) models.push(m); 
 const readDir = (d) => { try { return fs.readdirSync(d); } catch { return []; } };
 const mtimeOf = (f) => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } };
 
-// Re-parse a file only when its modified time changes.
+// Re-parse a file only when its modified time changes. Returns { mtime, value }.
 const cache = new Map();
 function cached(file, parse) {
   const mtime = mtimeOf(file);
   const c = cache.get(file);
-  if (c && c.mtime === mtime) return c.value;
+  if (c && c.mtime === mtime) return c;
   let value = null;
-  try { value = parse(fs.readFileSync(file, 'utf8')); } catch {}
-  cache.set(file, { mtime, value });
-  return value;
+  try { value = parse(fs.readFileSync(file, 'utf8'), file); } catch {}
+  const entry = { mtime, value };
+  cache.set(file, entry);
+  return entry;
 }
 
 const newestFirst = (list) => list.sort((a, b) => b.mtime - a.mtime);
 
-// A source's available() is true only when it has at least one session.
-function source(id, label, list) {
-  return { id, label, list, available: () => list().length > 0 };
+// A source = which files hold its logs + how one file becomes sessions (one, several, or null).
+// list() skips sessions with no tokens; latest() says when the tool was last used from file times
+// alone, so picking the "auto" source never has to parse every tool's logs.
+function source(id, label, files, read) {
+  const list = () => {
+    const out = [];
+    for (const file of files()) {
+      const { mtime, value } = cached(file, read);
+      for (const s of [].concat(value || [])) if (s.totals.total) out.push({ mtime, ...s });
+    }
+    return newestFirst(out);
+  };
+  const latest = () => files().reduce((m, f) => Math.max(m, mtimeOf(f)), 0);
+  return { id, label, list, latest };
 }
+
+const filesIn = (dir, re) => readDir(dir).filter((n) => re.test(n)).map((n) => path.join(dir, n));
 
 // ---------- Claude Code: ~/.claude/projects/<encoded-folder>/<session>.jsonl ----------
 
@@ -63,20 +77,13 @@ function parseClaude(text) {
   return { totals: finish(t), title: customTitle || aiTitle || lastPrompt || '', cwd, models };
 }
 
-const claudeCode = source('claude-code', 'Claude Code', () => {
-  const root = path.join(HOME, '.claude', 'projects');
-  const out = [];
-  for (const p of readDir(root)) {
-    for (const n of readDir(path.join(root, p))) {
-      if (!n.endsWith('.jsonl')) continue;
-      const file = path.join(root, p, n);
-      const r = cached(file, parseClaude);
-      if (!r) continue;
-      out.push({ id: n.slice(0, -6), title: r.title, project: r.cwd || p, mtime: mtimeOf(file), models: r.models, totals: r.totals });
-    }
-  }
-  return newestFirst(out);
-});
+const CLAUDE = path.join(HOME, '.claude', 'projects');
+const claudeCode = source('claude-code', 'Claude Code',
+  () => readDir(CLAUDE).flatMap((p) => filesIn(path.join(CLAUDE, p), /\.jsonl$/)),
+  (text, file) => {
+    const r = parseClaude(text);
+    return { id: path.basename(file, '.jsonl'), title: r.title, project: r.cwd || path.basename(path.dirname(file)), models: r.models, totals: r.totals };
+  });
 
 // ---------- Copilot Chat: <workspaceStorage>/<hash>/chatSessions/*.json(l) ----------
 
@@ -131,22 +138,14 @@ function workspaceFolder(dir) {
   } catch { return ''; }
 }
 
-const copilot = (storageRoot) => source('copilot', 'Copilot Chat', () => {
-  const out = [];
-  for (const hash of readDir(storageRoot)) {
-    const dir = path.join(storageRoot, hash, 'chatSessions');
-    const files = readDir(dir).filter((n) => n.endsWith('.json') || n.endsWith('.jsonl'));
-    if (!files.length) continue;
-    const project = workspaceFolder(path.join(storageRoot, hash));
-    for (const n of files) {
-      const file = path.join(dir, n);
-      const r = cached(file, (text) => parseCopilot(replayCopilot(text)));
-      if (!r || !r.totals.total) continue;
-      out.push({ id: n.replace(/\.jsonl?$/, ''), title: r.title, project, workspaceKey: hash, mtime: mtimeOf(file), models: r.models, totals: r.totals });
-    }
-  }
-  return newestFirst(out);
-});
+// The workspace folder is looked up while parsing, so it is cached with the chat file.
+const copilot = (storageRoot) => source('copilot', 'Copilot Chat',
+  () => readDir(storageRoot).flatMap((hash) => filesIn(path.join(storageRoot, hash, 'chatSessions'), /\.jsonl?$/)),
+  (text, file) => {
+    const r = parseCopilot(replayCopilot(text));
+    const hashDir = path.dirname(path.dirname(file));
+    return { id: path.basename(file).replace(/\.jsonl?$/, ''), title: r.title, project: workspaceFolder(hashDir), workspaceKey: path.basename(hashDir), models: r.models, totals: r.totals };
+  });
 
 // ---------- Continue: ~/.continue/dev_data/0.2.0/tokensGenerated.jsonl ----------
 // Its token log has no chat id, so a "session" is one local day.
@@ -171,8 +170,9 @@ function parseContinue(text) {
   return newestFirst(out);
 }
 
-const continueDev = source('continue', 'Continue', () =>
-  cached(path.join(HOME, '.continue', 'dev_data', '0.2.0', 'tokensGenerated.jsonl'), parseContinue) || []);
+const continueDev = source('continue', 'Continue',
+  () => [path.join(HOME, '.continue', 'dev_data', '0.2.0', 'tokensGenerated.jsonl')],
+  parseContinue);
 
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (p && p.text) || '').join(' ') : '');
 
@@ -204,21 +204,10 @@ function parseGemini(obj) {
   return { title, models, totals: finish(t), project: obj.projectHash || '' };
 }
 
-const geminiCli = source('gemini-cli', 'Gemini CLI (beta)', () => {
-  const root = path.join(HOME, '.gemini', 'tmp');
-  const out = [];
-  for (const p of readDir(root)) {
-    const dir = path.join(root, p, 'chats');
-    for (const n of readDir(dir)) {
-      if (!/^session-.*\.json$/.test(n)) continue;
-      const file = path.join(dir, n);
-      const r = cached(file, (text) => parseGemini(JSON.parse(text)));
-      if (!r || !r.totals.total) continue;
-      out.push({ id: n.slice(0, -5), title: r.title, project: r.project, mtime: mtimeOf(file), models: r.models, totals: r.totals });
-    }
-  }
-  return newestFirst(out);
-});
+const GEMINI = path.join(HOME, '.gemini', 'tmp');
+const geminiCli = source('gemini-cli', 'Gemini CLI (beta)',
+  () => readDir(GEMINI).flatMap((p) => filesIn(path.join(GEMINI, p, 'chats'), /^session-.*\.json$/)),
+  (text, file) => ({ id: path.basename(file, '.json'), ...parseGemini(JSON.parse(text)) }));
 
 // ---------- Codex (beta): $CODEX_HOME or ~/.codex, sessions/YYYY/MM/DD/rollout-*.jsonl ----------
 
@@ -243,16 +232,9 @@ function parseCodex(text) {
   return { title, models, project, totals: finish(t) };
 }
 
-const codex = source('codex', 'Codex (beta)', () => {
-  const root = path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions');
-  const out = [];
-  for (const file of walk(root, /^rollout-.*\.jsonl$/)) {
-    const r = cached(file, parseCodex);
-    if (!r || !r.totals.total) continue;
-    out.push({ id: path.basename(file, '.jsonl'), title: r.title, project: r.project, mtime: mtimeOf(file), models: r.models, totals: r.totals });
-  }
-  return newestFirst(out);
-});
+const codex = source('codex', 'Codex (beta)',
+  () => walk(path.join(process.env.CODEX_HOME || path.join(HOME, '.codex'), 'sessions'), /^rollout-.*\.jsonl$/),
+  (text, file) => ({ id: path.basename(file, '.jsonl'), ...parseCodex(text) }));
 
 // The source whose newest session is the most recent; null if none has any.
 function pickAuto(sources) {
@@ -262,6 +244,12 @@ function pickAuto(sources) {
     if (m > when) { best = id; when = m; }
   }
   return best;
+}
+
+// Which source to show. A pin made while on "auto" keeps its own tool, even after another tool is used.
+function resolveSource({ setting, pinnedSource, autoId }) {
+  if (setting && setting !== 'auto') return setting;
+  return pinnedSource || autoId;
 }
 
 // Where VS Code keeps per-workspace storage when no folder is open (so storageUri is unset).
@@ -275,5 +263,5 @@ function defaultStorageRoot() {
 module.exports = {
   encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot,
   parseContinue, continueDev, parseGemini, geminiCli, parseCodex, codex,
-  pickAuto, defaultStorageRoot,
+  pickAuto, resolveSource, defaultStorageRoot,
 };

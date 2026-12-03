@@ -30,12 +30,17 @@ function activate(context) {
   item.command = 'claudeTokenMeter.pick';
   item.show();
 
+  const PIN_SOURCE = 'tokenMeter.pinnedSource'; // the tool a pin belongs to, for pins made on "auto"
   const setting = () => vscode.workspace.getConfiguration().get(CONFIG, 'auto');
+
+  // ponytail: auto re-checks which tool was used last every 30s, from file times only (no parsing).
+  let autoId = null, autoAt = 0;
   const current = () => {
-    const want = setting();
-    const fixed = sources.find((x) => x.id === want);
-    if (fixed) return fixed;
-    const id = S.pickAuto(sources.map((x) => ({ id: x.id, sessions: x.list() })));
+    if (setting() === 'auto' && Date.now() - autoAt > 30000) {
+      autoId = S.pickAuto(sources.map((x) => { const m = x.latest(); return { id: x.id, sessions: m ? [{ mtime: m }] : [] }; }));
+      autoAt = Date.now();
+    }
+    const id = S.resolveSource({ setting: setting(), pinnedSource: context.workspaceState.get(PIN_SOURCE), autoId });
     return sources.find((x) => x.id === id) || sources[0];
   };
 
@@ -79,6 +84,8 @@ function activate(context) {
     const chosen = await vscode.window.showQuickPick(options, { title: `Show token usage for… (now: ${setting()})` });
     if (!chosen) return;
     if (chosen.id !== 'auto') await context.workspaceState.update(pinKey(chosen.id), undefined);
+    await context.workspaceState.update(PIN_SOURCE, undefined);
+    autoAt = 0;
     await vscode.workspace.getConfiguration().update(CONFIG, chosen.id, vscode.ConfigurationTarget.Global);
   };
 
@@ -109,6 +116,8 @@ function activate(context) {
     if (!chosen) return;
     if (chosen.id === '__switch') return switchSource();
     await context.workspaceState.update(pinKey(src.id), chosen.id || undefined);
+    // On "auto", a pin also holds on to its tool; "Follow latest session" lets auto choose again.
+    await context.workspaceState.update(PIN_SOURCE, chosen.id && setting() === 'auto' ? src.id : undefined);
     refresh();
   };
 
