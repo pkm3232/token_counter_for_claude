@@ -46,4 +46,22 @@ const s = require('./sources');
   assert.strictEqual(o.title, 'Old chat question'); // no customTitle → first message
 }
 
+// --- Continue: one session per local day ---
+{
+  const ev = (d, model, provider, p, g) => JSON.stringify({ timestamp: d.toISOString(), model, provider, promptTokens: p, generatedTokens: g });
+  const text = [
+    ev(new Date(2025, 8, 9, 1, 0), 'qwen2.5-coder:1.5b', 'ollama', 100, 10),
+    ev(new Date(2025, 8, 9, 23, 30), 'deepseek-r1', 'ollama', 200, 20), // same local day, whatever the timezone
+    ev(new Date(2025, 8, 10, 9, 0), 'gpt-4o', 'openai', 5, 1),
+    'garbage',
+  ].join('\n');
+
+  const days = s.parseContinue(text);
+  assert.deepStrictEqual(days.map((d) => d.id), ['2025-09-10', '2025-09-09']); // newest first
+  assert.deepStrictEqual(days[1].models, ['ollama/qwen2.5-coder:1.5b', 'ollama/deepseek-r1']);
+  assert.deepStrictEqual(days[1].totals, { input: 300, output: 30, cacheRead: 0, cacheWrite: 0, total: 330 });
+  assert.strictEqual(days[1].title, '2025-09-09');
+  assert.strictEqual(days[1].mtime, new Date(2025, 8, 9, 23, 30).getTime()); // latest event that day
+}
+
 console.log('ok');

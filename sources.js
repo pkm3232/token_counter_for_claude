@@ -148,6 +148,32 @@ const copilot = (storageRoot) => source('copilot', 'Copilot Chat', () => {
   return newestFirst(out);
 });
 
+// ---------- Continue: ~/.continue/dev_data/0.2.0/tokensGenerated.jsonl ----------
+// Its token log has no chat id, so a "session" is one local day.
+
+function parseContinue(text) {
+  const days = new Map();
+  for (const line of text.split('\n')) {
+    let j;
+    try { j = JSON.parse(line); } catch { continue; }
+    const ms = Date.parse(j.timestamp);
+    if (!ms) continue;
+    const day = new Date(ms).toLocaleDateString('sv'); // local YYYY-MM-DD
+    let d = days.get(day);
+    if (!d) days.set(day, d = { id: day, title: day, project: '', mtime: 0, models: [], totals: zero() });
+    d.totals.input += j.promptTokens || 0;
+    d.totals.output += j.generatedTokens || 0;
+    d.mtime = Math.max(d.mtime, ms);
+    addModel(d.models, j.provider ? `${j.provider}/${j.model}` : j.model);
+  }
+  const out = [...days.values()];
+  out.forEach((d) => finish(d.totals));
+  return newestFirst(out);
+}
+
+const continueDev = source('continue', 'Continue', () =>
+  cached(path.join(HOME, '.continue', 'dev_data', '0.2.0', 'tokensGenerated.jsonl'), parseContinue) || []);
+
 const all = [claudeCode];
 
-module.exports = { encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot, all };
+module.exports = { encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot, parseContinue, continueDev, all };
