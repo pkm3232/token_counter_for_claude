@@ -78,6 +78,76 @@ const claudeCode = source('claude-code', 'Claude Code', () => {
   return newestFirst(out);
 });
 
+// ---------- Copilot Chat: <workspaceStorage>/<hash>/chatSessions/*.json(l) ----------
+
+// Newer files are a patch log: kind 0 = initial object, kind 1 = set value at path k,
+// kind 2 = append to the array at path k (truncated to i first, when given). Older files are plain JSON.
+function replayCopilot(text) {
+  text = text.trimStart();
+  if (!text.startsWith('{"kind":')) return JSON.parse(text);
+  let root = {};
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    let j;
+    try { j = JSON.parse(line); } catch { continue; }
+    if (j.kind === 0) { root = j.v || {}; continue; }
+    if (!Array.isArray(j.k) || !j.k.length) continue;
+    let o = root;
+    for (const key of j.k.slice(0, -1)) {
+      if (o[key] == null || typeof o[key] !== 'object') o[key] = {};
+      o = o[key];
+    }
+    const last = j.k[j.k.length - 1];
+    if (j.kind === 1) o[last] = j.v;
+    else if (j.kind === 2) {
+      if (!Array.isArray(o[last])) o[last] = [];
+      if (typeof j.i === 'number') o[last].length = Math.min(o[last].length, j.i);
+      o[last].push(...(Array.isArray(j.v) ? j.v : [j.v]));
+    }
+  }
+  return root;
+}
+
+function parseCopilot(obj) {
+  const t = zero();
+  const models = [];
+  const requests = Array.isArray(obj.requests) ? obj.requests : [];
+  for (const r of requests) {
+    const res = r && r.result;
+    const u = res && res.usage;
+    if (!u) continue; // still running or cancelled
+    t.input += u.promptTokens || 0;
+    t.output += u.completionTokens || 0;
+    addModel(models, typeof res.details === 'string' ? res.details.split(' • ')[0] : r.modelId);
+  }
+  const first = requests[0] && requests[0].message && requests[0].message.text;
+  return { title: obj.customTitle || (first || '').slice(0, 60), models, totals: finish(t) };
+}
+
+function workspaceFolder(dir) {
+  try {
+    const w = JSON.parse(fs.readFileSync(path.join(dir, 'workspace.json'), 'utf8'));
+    return require('url').fileURLToPath(w.folder || w.workspace);
+  } catch { return ''; }
+}
+
+const copilot = (storageRoot) => source('copilot', 'Copilot Chat', () => {
+  const out = [];
+  for (const hash of readDir(storageRoot)) {
+    const dir = path.join(storageRoot, hash, 'chatSessions');
+    const files = readDir(dir).filter((n) => n.endsWith('.json') || n.endsWith('.jsonl'));
+    if (!files.length) continue;
+    const project = workspaceFolder(path.join(storageRoot, hash));
+    for (const n of files) {
+      const file = path.join(dir, n);
+      const r = cached(file, (text) => parseCopilot(replayCopilot(text)));
+      if (!r || !r.totals.total) continue;
+      out.push({ id: n.replace(/\.jsonl?$/, ''), title: r.title, project, workspaceKey: hash, mtime: mtimeOf(file), models: r.models, totals: r.totals });
+    }
+  }
+  return newestFirst(out);
+});
+
 const all = [claudeCode];
 
-module.exports = { encode, parseClaude, claudeCode, all };
+module.exports = { encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot, all };
