@@ -1,10 +1,11 @@
 const path = require('path');
-const { encode, claudeCode } = require('./sources');
+const S = require('./sources');
 
 const fmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 const name = (s) => s.title || s.id.slice(0, 8);
 const folder = (s) => path.basename(s.project) || s.project;
+const plain = (label) => label.replace(' (beta)', '');
 
 function ago(ms) {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -16,63 +17,98 @@ function ago(ms) {
 
 function activate(context) {
   const vscode = require('vscode');
-  const PIN = 'claudeTokenMeter.pinned';
+  const CONFIG = 'tokenMeter.source';
+  const pinKey = (id) => `tokenMeter.pinned.${id}`;
+
+  // context.storageUri = <workspaceStorage>/<hash>/<extension id>: gives Copilot's folder for this VS Code
+  // (also Insiders, Cursor, ...) and this window's hash.
+  const hashDir = context.storageUri ? path.dirname(context.storageUri.fsPath) : null;
+  const thisHash = hashDir ? path.basename(hashDir) : null;
+  const sources = [S.claudeCode, S.copilot(hashDir ? path.dirname(hashDir) : S.defaultStorageRoot()), S.continueDev, S.geminiCli, S.codex];
+
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   item.command = 'claudeTokenMeter.pick';
   item.show();
 
-  const mine = () => new Set((vscode.workspace.workspaceFolders || []).map((f) => encode(f.uri.fsPath)));
-  const isMine = (s, here) => here.has(encode(s.project));
+  const setting = () => vscode.workspace.getConfiguration().get(CONFIG, 'auto');
+  const current = () => {
+    const want = setting();
+    const fixed = sources.find((x) => x.id === want);
+    if (fixed) return fixed;
+    const id = S.pickAuto(sources.map((x) => ({ id: x.id, sessions: x.list() })));
+    return sources.find((x) => x.id === id) || sources[0];
+  };
+
+  // Which sessions belong to this window: Copilot by storage hash, others by folder path.
+  const here = () => new Set((vscode.workspace.workspaceFolders || []).map((f) => S.encode(f.uri.fsPath)));
+  const isMine = (src, s, folders) => src.id === 'copilot' ? s.workspaceKey === thisHash
+    : (src.id === 'claude-code' || src.id === 'codex') && !!s.project && folders.has(S.encode(s.project));
 
   const refresh = () => {
-    const all = claudeCode.list();
-    const pinned = context.workspaceState.get(PIN);
-    const here = mine();
+    const src = current();
+    const list = src.list();
+    const pinned = context.workspaceState.get(pinKey(src.id));
+    const folders = here();
     // Pinned session if set; else newest session for this window's folder; else newest anywhere.
-    const s = all.find((x) => x.id === pinned) || all.find((x) => isMine(x, here)) || all[0];
-    if (!s) { item.text = '$(pulse) no session'; return; }
+    const s = list.find((x) => x.id === pinned) || list.find((x) => isMine(src, x, folders)) || list[0];
+    const label = plain(src.label);
+    if (!s) { item.text = `$(pulse) ${label} · no sessions`; item.tooltip = 'Click to switch source'; return; }
     const t = s.totals;
-    item.text = `$(pulse) ${fmt(t.total)} · ${short(name(s), 24)}`;
+    item.text = `$(pulse) ${label} · ${fmt(t.total)} · ${short(name(s), 24)}`;
     item.tooltip = [
-      `${name(s)}`,
-      `Project: ${folder(s)} · ${s.id.slice(0, 8)} · active ${ago(s.mtime)}${pinned ? ' · pinned' : ''}`,
+      name(s),
+      `${src.label}${setting() === 'auto' ? ' (auto)' : ''}${s.project ? ` · ${folder(s)}` : ''} · active ${ago(s.mtime)}${pinned ? ' · pinned' : ''}`,
+      s.models.length ? `Models: ${s.models.join(', ')}` : null,
       '',
       `Total: ${t.total.toLocaleString()}`,
       `Input: ${t.input.toLocaleString()}`,
       `Output: ${t.output.toLocaleString()}`,
-      `Cache read: ${t.cacheRead.toLocaleString()}`,
-      `Cache write: ${t.cacheWrite.toLocaleString()}`,
+      t.cacheRead ? `Cache read: ${t.cacheRead.toLocaleString()}` : null,
+      t.cacheWrite ? `Cache write: ${t.cacheWrite.toLocaleString()}` : null,
       '',
-      'Click to see every session',
-    ].join('\n');
+      'Click to see sessions or switch source',
+    ].filter((l) => l !== null).join('\n');
+  };
+
+  const switchSource = async () => {
+    const options = [{ label: '$(sparkle) Auto', description: 'the tool you used most recently', id: 'auto' }];
+    for (const x of sources) {
+      const list = x.list();
+      if (list.length) options.push({ label: x.label, description: `last active ${ago(list[0].mtime)}`, id: x.id });
+    }
+    const chosen = await vscode.window.showQuickPick(options, { title: `Show token usage for… (now: ${setting()})` });
+    if (!chosen) return;
+    if (chosen.id !== 'auto') await context.workspaceState.update(pinKey(chosen.id), undefined);
+    await vscode.workspace.getConfiguration().update(CONFIG, chosen.id, vscode.ConfigurationTarget.Global);
   };
 
   const pick = async () => {
-    const all = claudeCode.list();
-    const here = mine();
+    const src = current();
+    const list = src.list();
+    const folders = here();
     const toItem = (s) => {
       const t = s.totals;
-      return {
-        label: name(s),
-        description: `${fmt(t.total)} tokens`,
-        detail: `${folder(s)} · ${ago(s.mtime)} · in ${fmt(t.input)} · out ${fmt(t.output)} · cache read ${fmt(t.cacheRead)} · cache write ${fmt(t.cacheWrite)}`,
-        id: s.id,
-      };
+      const parts = [s.project && folder(s), ago(s.mtime), s.models.join(', '), `in ${fmt(t.input)}`, `out ${fmt(t.output)}`,
+        t.cacheRead && `cache read ${fmt(t.cacheRead)}`, t.cacheWrite && `cache write ${fmt(t.cacheWrite)}`];
+      return { label: name(s), description: `${fmt(t.total)} tokens`, detail: parts.filter(Boolean).join(' · '), id: s.id };
     };
+    const mine = list.filter((s) => isMine(src, s, folders));
+    const rest = list.filter((s) => !isMine(src, s, folders));
+    const sep = (label) => ({ label, kind: vscode.QuickPickItemKind.Separator });
     const items = [
-      { label: '$(sync) Follow latest session in this window', id: null },
-      { label: 'This workspace', kind: vscode.QuickPickItemKind.Separator },
-      ...all.filter((s) => isMine(s, here)).map(toItem),
-      { label: 'Other projects', kind: vscode.QuickPickItemKind.Separator },
-      ...all.filter((s) => !isMine(s, here)).map(toItem),
+      { label: `$(arrow-swap) Switch source (now: ${src.label})`, id: '__switch' },
+      { label: '$(sync) Follow latest session', id: null },
+      ...(mine.length ? [sep('This workspace'), ...mine.map(toItem), sep('Other')] : [sep(src.id === 'continue' ? 'Days' : 'Sessions')]),
+      ...rest.map(toItem),
     ];
     const chosen = await vscode.window.showQuickPick(items, {
-      title: 'Claude Code sessions — pick one to show in the status bar',
+      title: `${src.label} — pick a session to show in the status bar`,
       matchOnDescription: true,
       matchOnDetail: true,
     });
     if (!chosen) return;
-    await context.workspaceState.update(PIN, chosen.id || undefined);
+    if (chosen.id === '__switch') return switchSource();
+    await context.workspaceState.update(pinKey(src.id), chosen.id || undefined);
     refresh();
   };
 
@@ -82,6 +118,7 @@ function activate(context) {
     item,
     { dispose: () => clearInterval(timer) },
     vscode.commands.registerCommand('claudeTokenMeter.pick', pick),
+    vscode.workspace.onDidChangeConfiguration((e) => { if (e.affectsConfiguration(CONFIG)) refresh(); }),
   );
   refresh();
 }

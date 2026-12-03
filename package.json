@@ -1,8 +1,8 @@
 {
   "name": "token-meter-for-claude-code",
-  "displayName": "Token Meter for Claude Code",
-  "description": "Shows tokens used in the current Claude Code session in the status bar. Unofficial; not affiliated with Anthropic.",
-  "version": "0.0.2",
+  "displayName": "Token Meter for AI Coding Tools",
+  "description": "Shows token usage per session for Claude Code, GitHub Copilot Chat, Continue, Gemini CLI and Codex in the status bar. Unofficial; not affiliated with Anthropic, GitHub, Google or OpenAI.",
+  "version": "0.1.0",
   "publisher": "PappuKumarMahto",
   "license": "MIT",
   "engines": {
@@ -19,9 +19,35 @@
     "commands": [
       {
         "command": "claudeTokenMeter.pick",
-        "title": "Token Meter: Show Claude Code sessions"
+        "title": "Token Meter: Show sessions"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Token Meter",
+      "properties": {
+        "tokenMeter.source": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "claude-code",
+            "copilot",
+            "continue",
+            "gemini-cli",
+            "codex"
+          ],
+          "enumDescriptions": [
+            "The tool you used most recently",
+            "Claude Code",
+            "GitHub Copilot Chat",
+            "Continue (any model, including Ollama)",
+            "Gemini CLI (beta)",
+            "Codex / ChatGPT (beta)"
+          ],
+          "default": "auto",
+          "description": "Which AI tool's token usage the status bar shows."
+        }
+      }
+    }
   },
   "scripts": {
     "test": "node test.js",
@@ -38,6 +64,11 @@
   "keywords": [
     "claude",
     "claude code",
+    "copilot",
+    "gemini",
+    "codex",
+    "continue",
+    "ollama",
     "tokens",
     "usage",
     "status bar"

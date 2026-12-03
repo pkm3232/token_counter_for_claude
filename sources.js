@@ -254,9 +254,26 @@ const codex = source('codex', 'Codex (beta)', () => {
   return newestFirst(out);
 });
 
-const all = [claudeCode];
+// The source whose newest session is the most recent; null if none has any.
+function pickAuto(sources) {
+  let best = null, when = -1;
+  for (const { id, sessions } of sources) {
+    const m = sessions.length ? sessions[0].mtime : -1;
+    if (m > when) { best = id; when = m; }
+  }
+  return best;
+}
+
+// Where VS Code keeps per-workspace storage when no folder is open (so storageUri is unset).
+function defaultStorageRoot() {
+  const user = process.platform === 'win32' ? path.join(process.env.APPDATA || '', 'Code', 'User')
+    : process.platform === 'darwin' ? path.join(HOME, 'Library', 'Application Support', 'Code', 'User')
+    : path.join(HOME, '.config', 'Code', 'User');
+  return path.join(user, 'workspaceStorage');
+}
 
 module.exports = {
   encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot,
-  parseContinue, continueDev, parseGemini, geminiCli, parseCodex, codex, all,
+  parseContinue, continueDev, parseGemini, geminiCli, parseCodex, codex,
+  pickAuto, defaultStorageRoot,
 };

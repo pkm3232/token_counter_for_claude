@@ -1,2 +1,4 @@
-test.js
+﻿test.js
 .gitignore
+.superpowers/**
+docs/**

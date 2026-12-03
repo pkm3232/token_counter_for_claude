@@ -100,4 +100,15 @@ const s = require('./sources');
   assert.strictEqual(c.title, 'add a test');
 }
 
+// --- Auto source: the one with the most recently active session ---
+{
+  assert.strictEqual(s.pickAuto([
+    { id: 'a', sessions: [{ mtime: 1 }] },
+    { id: 'b', sessions: [{ mtime: 5 }] },
+    { id: 'c', sessions: [] },
+  ]), 'b');
+  assert.strictEqual(s.pickAuto([]), null);
+  assert.strictEqual(s.pickAuto([{ id: 'c', sessions: [] }]), null);
+}
+
 console.log('ok');
