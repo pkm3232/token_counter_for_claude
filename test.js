@@ -143,4 +143,25 @@ const s = require('./sources');
   assert.strictEqual(s.resolveSource({ setting: 'continue', pinnedSource: 'claude-code', autoId: 'copilot' }), 'continue');
 }
 
+// --- 1.0.1: Copilot's storage is found from the editor the extension runs in ---
+{
+  const path = require('path');
+  const user = path.join('C:', 'Users', 'me', 'AppData', 'Roaming', 'Antigravity IDE', 'User');
+  // Folder open: storageUri = <User>/workspaceStorage/<hash>/<extension id>
+  assert.deepStrictEqual(
+    s.storageRoots(path.join(user, 'workspaceStorage', 'abc123', 'pappukumarmahto.token-meter'), path.join(user, 'globalStorage', 'pappukumarmahto.token-meter')),
+    { storageRoot: path.join(user, 'workspaceStorage'), thisHash: 'abc123' });
+  // No folder open: no storageUri, so use this editor's globalStorageUri — never VS Code's own folder.
+  assert.deepStrictEqual(
+    s.storageRoots(undefined, path.join(user, 'globalStorage', 'pappukumarmahto.token-meter')),
+    { storageRoot: path.join(user, 'workspaceStorage'), thisHash: null });
+}
+
+// --- 1.0.1: tools that can't be read are explained in the switcher ---
+{
+  assert.match(s.unsupportedNote('Antigravity IDE'), /Antigravity/);
+  assert.match(s.unsupportedNote('Antigravity'), /not supported/);
+  assert.strictEqual(s.unsupportedNote('Visual Studio Code'), null);
+}
+
 console.log('ok');

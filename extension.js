@@ -20,11 +20,10 @@ function activate(context) {
   const CONFIG = 'tokenMeter.source';
   const pinKey = (id) => `tokenMeter.pinned.${id}`;
 
-  // context.storageUri = <workspaceStorage>/<hash>/<extension id>: gives Copilot's folder for this VS Code
-  // (also Insiders, Cursor, ...) and this window's hash.
-  const hashDir = context.storageUri ? path.dirname(context.storageUri.fsPath) : null;
-  const thisHash = hashDir ? path.basename(hashDir) : null;
-  const sources = [S.claudeCode, S.copilot(hashDir ? path.dirname(hashDir) : S.defaultStorageRoot()), S.continueDev, S.geminiCli, S.codex];
+  // Copilot's folder in whichever editor this runs in (VS Code, Antigravity, Cursor, ...), and this window's hash.
+  const { storageRoot, thisHash } = S.storageRoots(context.storageUri && context.storageUri.fsPath, context.globalStorageUri.fsPath);
+  const sources = [S.claudeCode, S.copilot(storageRoot), S.continueDev, S.geminiCli, S.codex];
+  const note = S.unsupportedNote(vscode.env.appName);
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   item.command = 'claudeTokenMeter.pick';
@@ -81,8 +80,13 @@ function activate(context) {
       const list = x.list();
       if (list.length) options.push({ label: x.label, description: `last active ${ago(list[0].mtime)}`, id: x.id });
     }
+    if (note) {
+      const [what, why] = note.split(' — ');
+      options.push({ label: 'Not available here', kind: vscode.QuickPickItemKind.Separator },
+        { label: `$(info) ${what}`, description: why, id: '__info' });
+    }
     const chosen = await vscode.window.showQuickPick(options, { title: `Show token usage for… (now: ${setting()})` });
-    if (!chosen) return;
+    if (!chosen || chosen.id === '__info') return;
     if (chosen.id !== 'auto') await context.workspaceState.update(pinKey(chosen.id), undefined);
     await context.workspaceState.update(PIN_SOURCE, undefined);
     autoAt = 0;

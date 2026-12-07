@@ -252,16 +252,26 @@ function resolveSource({ setting, pinnedSource, autoId }) {
   return pinnedSource || autoId;
 }
 
-// Where VS Code keeps per-workspace storage when no folder is open (so storageUri is unset).
-function defaultStorageRoot() {
-  const user = process.platform === 'win32' ? path.join(process.env.APPDATA || '', 'Code', 'User')
-    : process.platform === 'darwin' ? path.join(HOME, 'Library', 'Application Support', 'Code', 'User')
-    : path.join(HOME, '.config', 'Code', 'User');
-  return path.join(user, 'workspaceStorage');
+// Copilot's chats live in the workspaceStorage folder of the editor this runs in (VS Code, Insiders,
+// Antigravity, Cursor...). storageUri = <User>/workspaceStorage/<hash>/<ext> when a folder is open;
+// globalStorageUri = <User>/globalStorage/<ext> always.
+function storageRoots(storagePath, globalStoragePath) {
+  if (storagePath) {
+    const hashDir = path.dirname(storagePath);
+    return { storageRoot: path.dirname(hashDir), thisHash: path.basename(hashDir) };
+  }
+  return { storageRoot: path.join(path.dirname(path.dirname(globalStoragePath)), 'workspaceStorage'), thisHash: null };
+}
+
+// Tools in this editor whose usage can't be read, so the switcher can say why they're missing.
+function unsupportedNote(appName) {
+  return /antigravity/i.test(appName || '')
+    ? "Antigravity's Gemini agent — not supported: Antigravity keeps no readable token log"
+    : null;
 }
 
 module.exports = {
   encode, parseClaude, claudeCode, replayCopilot, parseCopilot, copilot,
   parseContinue, continueDev, parseGemini, geminiCli, parseCodex, codex,
-  pickAuto, resolveSource, defaultStorageRoot,
+  pickAuto, resolveSource, storageRoots, unsupportedNote,
 };

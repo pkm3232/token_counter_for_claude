@@ -2,7 +2,7 @@
   "name": "token-meter-for-claude-code",
   "displayName": "Token Meter for AI Coding Tools",
   "description": "Shows token usage per session for Claude Code, GitHub Copilot Chat, Continue, Gemini CLI and Codex in the status bar. Unofficial; not affiliated with Anthropic, GitHub, Google or OpenAI.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "publisher": "PappuKumarMahto",
   "license": "MIT",
   "engines": {

@@ -20,6 +20,7 @@ Each VS Code window tracks its own session, so several windows on different proj
 | Gemini CLI | one chat | Beta: built from Gemini CLI's documented log format |
 | Codex (ChatGPT) | one session | Beta: built from Codex's documented log format |
 | Gemini Code Assist extension | — | Not supported: it keeps no local token log |
+| Antigravity's built-in Gemini agent | — | Not supported: Antigravity stores its chats encrypted and keeps no readable token log. Switch source says so when you run in Antigravity. Gemini CLI in Antigravity's terminal is supported |
 
 Only tools that have usage on your machine appear in **Switch source**.
 
@@ -44,7 +45,7 @@ Marketplace page: https://marketplace.visualstudio.com/items?itemName=PappuKumar
    - in VS Code: open the Extensions view (`Ctrl+Shift+X`), click the `…` menu at the top, choose **Install from VSIX…** and pick the file, or
    - from a terminal:
      ```
-     code --install-extension token-meter-for-claude-code-1.0.0.vsix
+     code --install-extension token-meter-for-claude-code-1.0.1.vsix
      ```
 3. Reload any open VS Code windows (`Ctrl+Shift+P` → **Developer: Reload Window**).
 
@@ -57,7 +58,7 @@ git clone https://github.com/pkm3232/token_counter_for_claude.git
 cd token_counter_for_claude
 npm test
 npx @vscode/vsce package
-code --install-extension token-meter-for-claude-code-1.0.0.vsix
+code --install-extension token-meter-for-claude-code-1.0.1.vsix
 ```
 
 Then reload your VS Code windows.
